@@ -1,0 +1,240 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Dashboard · Attention Alert System</title>
+  <meta name="description" content="Dashboard pemantauan tombol darurat kamar panti jompo" />
+
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          fontFamily: { sans: ["Inter", "ui-sans-serif", "system-ui", "-apple-system", "Segoe UI", "Roboto", "sans-serif"] },
+          colors: {
+            navy: {
+              50: "#eef3fb", 100: "#d9e4f5", 200: "#b3c8ea", 300: "#86a5da", 400: "#5a80c6",
+              500: "#3b63ad", 600: "#2d4e8e", 700: "#243f73", 800: "#1b2f57", 900: "#10213f", 950: "#0a1529"
+            }
+          }
+        }
+      }
+    };
+  </script>
+  <script src="https://unpkg.com/lucide@0.469.0/dist/umd/lucide.min.js"></script>
+
+  <style>
+    @keyframes alertPulse {
+      0%   { box-shadow: 0 0 0 0 rgba(239, 68, 68, .55); }
+      70%  { box-shadow: 0 0 0 14px rgba(239, 68, 68, 0); }
+      100% { box-shadow: 0 0 0 0 rgba(239, 68, 68, 0); }
+    }
+    .alert-pulse { animation: alertPulse 1.6s ease-out infinite; }
+    @keyframes aasSpin { to { transform: rotate(360deg); } }
+    .is-loading svg { animation: aasSpin 1s linear infinite; }
+    @keyframes loadingSlide { 0% { transform: translateX(-100%); } 100% { transform: translateX(350%); } }
+    .loading-slide { animation: loadingSlide 1.1s ease-in-out infinite; }
+    @media (prefers-reduced-motion: reduce) {
+      .alert-pulse, .loading-slide { animation: none; }
+    }
+  </style>
+</head>
+
+<body class="bg-slate-50 font-sans text-slate-800 antialiased">
+  <!-- Overlay sidebar (mobile) -->
+  <div id="sidebarOverlay" data-action="close-sidebar" class="fixed inset-0 z-30 hidden bg-navy-950/60 lg:hidden"></div>
+
+  <!-- ===================== SIDEBAR ===================== -->
+  <aside id="sidebar" class="fixed inset-y-0 left-0 z-40 flex w-72 -translate-x-full flex-col bg-navy-900 text-white transition-transform duration-200 lg:translate-x-0">
+    <div class="flex items-center justify-between gap-3 px-6 py-6">
+      <div class="flex items-center gap-3">
+        <div class="flex h-11 w-11 items-center justify-center rounded-xl bg-white/10 ring-1 ring-white/20">
+          <i data-lucide="bell-ring" class="h-6 w-6"></i>
+        </div>
+        <div class="leading-tight">
+          <p class="text-base font-extrabold tracking-tight">Attention</p>
+          <p class="text-xs font-medium uppercase tracking-widest text-sky-300">Alert System</p>
+        </div>
+      </div>
+      <button type="button" data-action="close-sidebar" class="rounded-lg p-2 text-slate-300 hover:bg-white/10 lg:hidden" aria-label="Tutup menu">
+        <i data-lucide="x" class="h-5 w-5"></i>
+      </button>
+    </div>
+
+    <nav class="flex-1 space-y-1 px-4" aria-label="Navigasi utama">
+      <button type="button" data-nav="dashboard" class="flex w-full items-center gap-3 rounded-xl px-4 py-3 text-sm font-semibold text-slate-300 transition hover:bg-white/5 hover:text-white">
+        <i data-lucide="layout-dashboard" class="h-5 w-5"></i>Dashboard
+      </button>
+      <button type="button" data-nav="rooms" class="flex w-full items-center gap-3 rounded-xl px-4 py-3 text-sm font-semibold text-slate-300 transition hover:bg-white/5 hover:text-white">
+        <i data-lucide="bed-double" class="h-5 w-5"></i>Room Monitoring
+      </button>
+      <button type="button" data-nav="history" class="flex w-full items-center gap-3 rounded-xl px-4 py-3 text-sm font-semibold text-slate-300 transition hover:bg-white/5 hover:text-white">
+        <i data-lucide="history" class="h-5 w-5"></i>Alert History
+      </button>
+      <button type="button" data-nav="settings" class="flex w-full items-center gap-3 rounded-xl px-4 py-3 text-sm font-semibold text-slate-300 transition hover:bg-white/5 hover:text-white">
+        <i data-lucide="settings" class="h-5 w-5"></i>Settings
+      </button>
+    </nav>
+
+    <div class="m-4 rounded-xl bg-white/5 p-4 text-xs text-slate-300">
+      <p class="font-semibold text-white">Attention Alert System</p>
+      <p class="mt-1">Versi 1.0.0 · Demo 1 kamar</p>
+      <p class="mt-0.5 text-slate-400">ESP32 → Blynk → Apps Script</p>
+    </div>
+  </aside>
+
+  <!-- ===================== KONTEN ===================== -->
+  <div class="flex min-h-screen flex-col lg:pl-72">
+    <!-- TOPBAR -->
+    <header class="sticky top-0 z-20 border-b border-slate-200 bg-white/90 backdrop-blur">
+      <div id="loadingBar" class="absolute inset-x-0 top-0 hidden h-0.5 overflow-hidden bg-sky-100">
+        <div class="loading-slide h-full w-1/3 bg-sky-500"></div>
+      </div>
+      <div class="flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-3 sm:px-6">
+        <button type="button" data-action="open-sidebar" class="rounded-xl p-2 text-navy-800 hover:bg-slate-100 lg:hidden" aria-label="Buka menu">
+          <i data-lucide="menu" class="h-6 w-6"></i>
+        </button>
+        <h1 id="pageTitle" class="text-lg font-extrabold text-navy-900 sm:text-xl">Dashboard</h1>
+
+        <div class="order-last flex basis-full items-center gap-2 text-sm text-slate-600 md:order-none md:ml-auto md:basis-auto">
+          <i data-lucide="clock" class="h-4 w-4 text-navy-500"></i>
+          <span id="clockDate" class="hidden sm:inline"></span>
+          <span id="clockTime" class="font-mono font-bold text-navy-900"></span>
+        </div>
+
+        <div class="ml-auto flex items-center gap-2 sm:gap-3 md:ml-0">
+          <span id="connPill" class="inline-flex items-center gap-2 rounded-full bg-sky-50 px-3 py-1.5 text-xs font-semibold text-sky-700 ring-1 ring-inset ring-sky-600/20"></span>
+          <button id="btnSound" type="button" data-action="activate-sound"></button>
+          <div class="flex items-center gap-2.5 border-l border-slate-200 pl-3">
+            <div class="flex h-9 w-9 items-center justify-center rounded-full bg-navy-800 text-sm font-bold text-white">AD</div>
+            <div class="hidden leading-tight lg:block">
+              <p class="text-sm font-semibold text-navy-900">Administrator</p>
+              <p class="text-xs text-slate-500">Petugas jaga</p>
+            </div>
+          </div>
+        </div>
+      </div>
+    </header>
+
+    <main class="flex-1 space-y-6 p-4 sm:p-6">
+      <!-- Banner error koneksi -->
+      <div id="errorBanner" class="hidden" role="alert">
+        <div class="flex items-start gap-3 rounded-2xl border border-red-200 bg-red-50 p-4 text-red-800">
+          <i data-lucide="wifi-off" class="mt-0.5 h-5 w-5 shrink-0"></i>
+          <p id="errorMessage" class="text-sm font-medium"></p>
+        </div>
+      </div>
+
+      <!-- SUMMARY CARDS -->
+      <section data-section="summary" aria-label="Ringkasan">
+        <div class="grid grid-cols-2 gap-4 xl:grid-cols-4">
+          <div class="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+            <div class="flex items-center justify-between"><p class="text-sm font-medium text-slate-500">Total Rooms</p>
+              <span class="rounded-lg bg-navy-50 p-2 text-navy-600"><i data-lucide="bed-double" class="h-5 w-5"></i></span></div>
+            <p id="statTotal" class="mt-3 text-3xl font-extrabold text-navy-900">—</p>
+            <p class="mt-1 text-xs text-slate-500">kamar terdaftar</p>
+          </div>
+          <div class="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+            <div class="flex items-center justify-between"><p class="text-sm font-medium text-slate-500">Online Devices</p>
+              <span class="rounded-lg bg-sky-50 p-2 text-sky-600"><i data-lucide="wifi" class="h-5 w-5"></i></span></div>
+            <p id="statOnline" class="mt-3 text-3xl font-extrabold text-navy-900">—</p>
+            <p id="statOnlineSub" class="mt-1 text-xs text-slate-500">menunggu data</p>
+          </div>
+          <div id="statActiveCard" class="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+            <div class="flex items-center justify-between"><p class="text-sm font-medium text-slate-500">Active Alerts</p>
+              <span class="rounded-lg bg-red-50 p-2 text-red-600"><i data-lucide="bell-ring" class="h-5 w-5"></i></span></div>
+            <p id="statActive" class="mt-3 text-3xl font-extrabold text-red-600">—</p>
+            <p class="mt-1 text-xs text-slate-500">kamar sedang memanggil</p>
+          </div>
+          <div class="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+            <div class="flex items-center justify-between"><p class="text-sm font-medium text-slate-500">Resolved Alerts</p>
+              <span class="rounded-lg bg-emerald-50 p-2 text-emerald-600"><i data-lucide="shield-check" class="h-5 w-5"></i></span></div>
+            <p id="statResolved" class="mt-3 text-3xl font-extrabold text-navy-900">0</p>
+            <p class="mt-1 text-xs text-slate-500">tersimpan di browser ini</p>
+          </div>
+        </div>
+      </section>
+
+      <!-- ACTIVE ALERT PANEL -->
+      <section data-section="active" aria-label="Panel panggilan aktif">
+        <h2 class="mb-3 text-base font-bold text-navy-900">Active Alert Panel</h2>
+        <div id="activePanel"></div>
+      </section>
+
+      <!-- ROOM MONITORING -->
+      <section data-section="rooms" aria-label="Monitoring kamar">
+        <div class="mb-3 flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 class="text-base font-bold text-navy-900">Room Monitoring</h2>
+            <p id="lastUpdated" class="text-xs text-slate-500">Belum ada data</p>
+          </div>
+          <button type="button" data-action="refresh" data-refresh class="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-semibold text-navy-800 shadow-sm hover:bg-slate-50">
+            <i data-lucide="refresh-cw" class="h-4 w-4"></i>Refresh
+          </button>
+        </div>
+        <div id="roomsGrid" class="grid gap-4 sm:grid-cols-2 xl:grid-cols-3"></div>
+      </section>
+
+      <!-- ALERT HISTORY -->
+      <section data-section="history" aria-label="Riwayat panggilan">
+        <div class="mb-3 flex flex-wrap items-center justify-between gap-2">
+          <h2 class="text-base font-bold text-navy-900">Alert History</h2>
+          <button type="button" data-action="clear-history" class="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-semibold text-slate-600 hover:bg-slate-50">
+            <i data-lucide="x" class="h-4 w-4"></i>Hapus riwayat
+          </button>
+        </div>
+        <div class="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+          <div class="max-h-[28rem] overflow-auto">
+            <table class="min-w-full text-left text-sm">
+              <thead class="sticky top-0 bg-navy-900 text-xs uppercase tracking-wider text-white">
+                <tr>
+                  <th class="px-4 py-3 font-semibold">No.</th>
+                  <th class="px-4 py-3 font-semibold">Room</th>
+                  <th class="px-4 py-3 font-semibold">Date</th>
+                  <th class="px-4 py-3 font-semibold">Time</th>
+                  <th class="px-4 py-3 font-semibold">Duration</th>
+                  <th class="px-4 py-3 font-semibold">Status</th>
+                </tr>
+              </thead>
+              <tbody id="historyBody" class="divide-y divide-slate-100"></tbody>
+            </table>
+          </div>
+        </div>
+        <p class="mt-2 text-xs text-slate-500">
+          Riwayat ini dicatat oleh dashboard dan disimpan di localStorage browser ini (versi demo). Ini bukan data historis permanen dari Blynk.
+          "Resolved" = ditandai petugas; "Cleared" = tombol fisik kembali NORMAL tanpa Resolve.
+        </p>
+      </section>
+
+      <!-- SETTINGS -->
+      <section data-section="settings" class="hidden" aria-label="Pengaturan">
+        <h2 class="mb-3 text-base font-bold text-navy-900">Settings</h2>
+        <div class="divide-y divide-slate-100 rounded-2xl border border-slate-200 bg-white shadow-sm">
+          <div class="p-5">
+            <p class="text-sm font-semibold text-navy-900">Google Apps Script API</p>
+            <p id="settingApiUrl" class="mt-1 break-all font-mono text-xs text-slate-600"></p>
+            <p class="mt-2 text-xs text-slate-500">Ubah di <code class="rounded bg-slate-100 px-1">src/api.ts</code> (konstanta <code class="rounded bg-slate-100 px-1">API_URL</code>) lalu jalankan <code class="rounded bg-slate-100 px-1">npm run build</code>.</p>
+          </div>
+          <div class="p-5">
+            <p class="text-sm font-semibold text-navy-900">Polling</p>
+            <p class="mt-1 text-sm text-slate-600">Setiap 5 detik, satu request per siklus, tanpa request tumpang tindih.</p>
+            <label class="mt-3 flex items-start gap-3 text-sm text-slate-700">
+              <input id="settingPauseBg" type="checkbox" class="mt-0.5 h-4 w-4 rounded border-slate-300" />
+              <span>Jeda polling saat tab di background<br /><span class="text-xs text-slate-500">Tidak disarankan untuk pemantauan darurat: alarm tidak akan berbunyi selama tab disembunyikan.</span></span>
+            </label>
+          </div>
+          <div class="p-5">
+            <p class="text-sm font-semibold text-navy-900">Alarm suara</p>
+            <p id="settingSound" class="mt-1 text-sm text-slate-600"></p>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <footer class="px-6 pb-6 text-center text-xs text-slate-400">Attention Alert System v1.0.0 · Status tombol fisik adalah sumber data utama</footer>
+  </div>
+
+  <script type="module" src="dist/app.js"></script>
+</body>
+</html>

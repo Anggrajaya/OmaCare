@@ -17,6 +17,8 @@ export interface ActiveAlert {
   startedAt: number; // epoch ms, saat dashboard pertama kali melihat status ALERT
   handling: HandlingStatus;
   acknowledgedAt: number | null;
+  /** true jika tombol fisik sudah kembali NORMAL, tetapi panggilan belum di-Resolve (alarm tetap berbunyi). */
+  deviceNormal: boolean;
 }
 
 export type HistoryOutcome = "RESOLVED" | "CLEARED";

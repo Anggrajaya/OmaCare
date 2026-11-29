@@ -65,9 +65,14 @@ function buildViews() {
     const views = latestRooms.map((data) => ({
         data,
         roomId: toRoomId(data.room),
-        deviceState: !data.online ? "OFFLINE" : data.status,
         alert: store.get(data.room),
+        deviceState: "NORMAL", // diisi di bawah
     }));
+    for (const v of views) {
+        const latched = v.alert !== null && v.alert.handling !== "RESOLVED";
+        // Panggilan yang belum di-Resolve tetap tampil ALERT walau tombol fisik sudah NORMAL.
+        v.deviceState = !v.data.online ? "OFFLINE" : v.data.status === "ALERT" || latched ? "ALERT" : "NORMAL";
+    }
     // Panggilan aktif paling atas, lalu urut nama kamar.
     return views.sort((a, b) => {
         const diff = Number(isCallActive(b)) - Number(isCallActive(a));

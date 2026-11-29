@@ -18,9 +18,13 @@ export function toRoomId(room) {
     const slug = room.trim().toUpperCase().replace(/[^A-Z0-9]+/g, "-").replace(/^-+|-+$/g, "");
     return `ROOM-${slug || "X"}`;
 }
-/** Panggilan aktif = tombol fisik ALERT, perangkat online, dan belum di-Resolve petugas. */
+/**
+ * Panggilan aktif = ada panggilan yang belum di-Resolve petugas.
+ * Panggilan "terkunci" (latched): tetap aktif dan alarm tetap berbunyi walau tombol fisik
+ * sudah kembali NORMAL, sampai petugas menekan Resolve.
+ */
 export function isCallActive(view) {
-    return view.deviceState === "ALERT" && view.alert !== null && view.alert.handling !== "RESOLVED";
+    return view.alert !== null && view.alert.handling !== "RESOLVED";
 }
 function formatTime(ts) {
     return new Date(ts).toLocaleTimeString("en-GB", { hour12: false });
@@ -95,8 +99,9 @@ export class AlertStore {
     active = new Map();
     history;
     constructor() {
-        for (const a of loadArray(ACTIVE_KEY, isActiveAlert))
-            this.active.set(a.room, a);
+        for (const a of loadArray(ACTIVE_KEY, isActiveAlert)) {
+            this.active.set(a.room, { ...a, deviceNormal: a.deviceNormal === true });
+        }
         this.history = loadArray(HISTORY_KEY, isHistoryEntry);
     }
     /** Cocokkan status terbaru dari API dengan panggilan yang sedang dilacak. */
@@ -108,15 +113,29 @@ export class AlertStore {
             const current = this.active.get(r.room);
             if (r.status === "ALERT") {
                 if (!current) {
-                    this.active.set(r.room, { room: r.room, startedAt: now, handling: "WAITING", acknowledgedAt: null });
+                    this.active.set(r.room, {
+                        room: r.room,
+                        startedAt: now,
+                        handling: "WAITING",
+                        acknowledgedAt: null,
+                        deviceNormal: false,
+                    });
+                    changed = true;
+                }
+                else if (current.deviceNormal) {
+                    current.deviceNormal = false; // tombol ditekan lagi sebelum Resolve
                     changed = true;
                 }
             }
             else if (current) {
-                if (current.handling !== "RESOLVED")
-                    this.addHistory(current, now, "CLEARED");
-                this.active.delete(r.room);
-                changed = true;
+                if (current.handling === "RESOLVED") {
+                    this.active.delete(r.room); // sudah di-Resolve dan tombol fisik sudah NORMAL
+                    changed = true;
+                }
+                else if (!current.deviceNormal) {
+                    current.deviceNormal = true; // alarm TETAP aktif sampai Resolve diklik
+                    changed = true;
+                }
             }
         }
         if (changed)
@@ -138,7 +157,12 @@ export class AlertStore {
         if (!a || a.handling === "RESOLVED")
             return;
         this.addHistory(a, now, "RESOLVED");
-        a.handling = "RESOLVED";
+        if (a.deviceNormal) {
+            this.active.delete(room); // tombol fisik sudah NORMAL: panggilan selesai total
+        }
+        else {
+            a.handling = "RESOLVED"; // tombol fisik masih ALERT: tunggu sampai kembali NORMAL
+        }
         this.persist();
     }
     getHistory() {
@@ -360,7 +384,7 @@ export class DashboardView {
             stale,
             this.sound.enabled,
             this.sound.error,
-            active.map((v) => [v.data.room, v.alert?.startedAt, v.alert?.handling]),
+            active.map((v) => [v.data.room, v.data.status, v.data.online, v.alert?.startedAt, v.alert?.handling]),
         ]);
         this.patch("active", sig, target, () => {
             if (active.length === 0) {
@@ -397,6 +421,11 @@ export class DashboardView {
               <div><dt class="text-xs font-medium text-slate-500">Waktu panggilan</dt><dd class="text-lg font-bold text-navy-900">${formatTime(a.startedAt)}</dd></div>
               <div><dt class="text-xs font-medium text-slate-500">Durasi</dt><dd class="font-mono text-lg font-bold text-red-700" data-since="${a.startedAt}">${formatDuration((Date.now() - a.startedAt) / 1000)}</dd></div>
             </dl>
+            ${v.data.status === "NORMAL" && v.data.online
+                    ? `<p class="mt-4 rounded-xl bg-amber-50 px-4 py-2 text-sm font-medium text-amber-800 ring-1 ring-amber-200">Tombol fisik sudah kembali NORMAL, tetapi alarm tetap berbunyi sampai Anda menekan Resolve.</p>`
+                    : !v.data.online
+                        ? `<p class="mt-4 rounded-xl bg-slate-100 px-4 py-2 text-sm text-slate-700">Perangkat sedang offline. Alarm tetap aktif sampai Resolve ditekan.</p>`
+                        : ""}
             <div class="mt-5">${actionButtons(v, true)}</div>
           </article>`;
             })
@@ -419,7 +448,7 @@ export class DashboardView {
             model.hasData,
             model.connection === "CONNECTING",
             stale,
-            model.rooms.map((v) => [v.data.room, v.deviceState, v.alert?.startedAt, v.alert?.handling]),
+            model.rooms.map((v) => [v.data.room, v.deviceState, v.data.status, v.data.online, v.alert?.startedAt, v.alert?.handling]),
         ]);
         this.patch("rooms", sig, target, () => {
             if (!model.hasData) {
@@ -443,11 +472,15 @@ export class DashboardView {
         const handling = v.deviceState === "ALERT" && v.alert
             ? `<div class="flex items-center justify-between"><dt class="text-slate-500">Penanganan</dt><dd>${badge(esc(v.alert.handling), HANDLING_STYLE[v.alert.handling])}</dd></div>`
             : "";
-        const note = v.deviceState === "ALERT" && v.alert?.handling === "RESOLVED"
-            ? `<p class="mt-3 rounded-lg bg-slate-50 px-3 py-2 text-xs text-slate-600">Sudah diselesaikan petugas. Menunggu tombol fisik kembali NORMAL.</p>`
-            : v.deviceState === "OFFLINE"
-                ? `<p class="mt-3 rounded-lg bg-slate-50 px-3 py-2 text-xs text-slate-600">Perangkat offline — status tombol tidak dapat dipastikan.</p>`
-                : "";
+        const note = active && v.data.online && v.data.status === "NORMAL"
+            ? `<p class="mt-3 rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-800">Tombol fisik sudah NORMAL. Alarm tetap aktif sampai Resolve ditekan.</p>`
+            : active && !v.data.online
+                ? `<p class="mt-3 rounded-lg bg-slate-50 px-3 py-2 text-xs text-slate-600">Perangkat offline. Alarm tetap aktif sampai Resolve ditekan.</p>`
+                : v.deviceState === "ALERT" && v.alert?.handling === "RESOLVED"
+                    ? `<p class="mt-3 rounded-lg bg-slate-50 px-3 py-2 text-xs text-slate-600">Sudah diselesaikan petugas. Menunggu tombol fisik kembali NORMAL.</p>`
+                    : v.deviceState === "OFFLINE"
+                        ? `<p class="mt-3 rounded-lg bg-slate-50 px-3 py-2 text-xs text-slate-600">Perangkat offline — status tombol tidak dapat dipastikan.</p>`
+                        : "";
         return `<article class="rounded-2xl border bg-white p-5 shadow-sm ${border} ${stale ? "opacity-75" : ""}" data-room-card="${esc(v.data.room)}">
       <div class="flex items-start justify-between gap-3">
         <div class="flex items-center gap-3">
@@ -458,7 +491,7 @@ export class DashboardView {
       </div>
       <dl class="mt-4 space-y-2 text-sm">
         <div class="flex items-center justify-between"><dt class="text-slate-500">Perangkat</dt><dd class="font-semibold ${online ? "text-emerald-700" : "text-slate-500"}">${online ? "ONLINE" : "OFFLINE"}</dd></div>
-        <div class="flex items-center justify-between"><dt class="text-slate-500">Tombol</dt><dd class="font-semibold text-navy-900">${v.deviceState === "OFFLINE" ? "—" : v.data.status}</dd></div>
+        <div class="flex items-center justify-between"><dt class="text-slate-500">Tombol</dt><dd class="font-semibold text-navy-900">${v.data.online ? v.data.status : "—"}</dd></div>
         <div class="flex items-center justify-between"><dt class="text-slate-500">Waktu panggilan</dt><dd class="font-semibold text-navy-900">${callTime}</dd></div>
         ${handling}
       </dl>
@@ -478,7 +511,7 @@ export class DashboardView {
                 .map((r, i) => {
                 const status = r.outcome === "RESOLVED"
                     ? badge("Resolved", "bg-emerald-50 text-emerald-700 ring-emerald-600/20")
-                    : badge(r.acknowledged ? "Cleared (Ack)" : "Cleared", "bg-slate-100 text-slate-600 ring-slate-500/20");
+                    : badge("Cleared", "bg-slate-100 text-slate-600 ring-slate-500/20"); // entri lama dari versi sebelumnya
                 return `<tr class="hover:bg-slate-50">
             <td class="px-4 py-3 text-slate-500">${i + 1}</td>
             <td class="px-4 py-3 font-semibold text-navy-900">${esc(r.room)}</td>
